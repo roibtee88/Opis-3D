@@ -1,0 +1,1400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Munder Difflin — 3D Isometric Office Simulation</title>
+  <!-- Tailwind CSS for clean, responsive UI overlays -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- Three.js & OrbitControls via CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+      background-color: #0f172a;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+    }
+    /* Floating HTML Status Bubbles tracked in 3D screen space */
+    #labels-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+      overflow: hidden;
+    }
+    .status-bubble {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      padding: 4px 10px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      pointer-events: auto;
+      cursor: pointer;
+      transition: transform 0.15s ease, background-color 0.25s ease, color 0.25s ease, box-shadow 0.25s ease;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.35);
+    }
+    .status-bubble:hover {
+      transform: translate(-50%, -108%) scale(1.05);
+      z-index: 30;
+    }
+    .status-bubble::after {
+      content: '';
+      position: absolute;
+      bottom: -5px;
+      left: 50%;
+      transform: translateX(-50%);
+      border-width: 5px 5px 0;
+      border-style: solid;
+      border-color: inherit;
+      border-left-color: transparent;
+      border-right-color: transparent;
+    }
+    .bubble-day {
+      background: rgba(255, 255, 255, 0.92);
+      color: #1e293b;
+      border-color: rgba(226, 232, 240, 0.95);
+    }
+    .bubble-night {
+      background: rgba(15, 23, 42, 0.88);
+      color: #f8fafc;
+      border-color: rgba(148, 163, 184, 0.4);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+    }
+    .bubble-selected {
+      ring: 2px solid #38bdf8;
+      box-shadow: 0 0 0 2px #38bdf8, 0 6px 16px rgba(56, 189, 248, 0.45);
+    }
+    /* Custom scrollbar for compact panels */
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.4);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body>
+  <!-- 3D WebGL Viewport -->
+  <div id="canvas-container"></div>
+
+  <!-- 3D-Anchored Floating Status Badges -->
+  <div id="labels-layer"></div>
+
+  <!-- Top Header & Quick Controls -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <!-- Brand / Title Pill -->
+    <div class="pointer-events-auto flex items-center gap-3 bg-slate-900/80 backdrop-blur-md text-white px-4 py-2.5 rounded-2xl border border-white/15 shadow-lg">
+      <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center font-bold text-sm shadow-inner">
+        MD
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-sm font-bold tracking-tight leading-none">Munder Difflin</h1>
+          <span id="time-badge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/30">
+            ☀️ DAY SHIFT
+          </span>
+        </div>
+        <p class="text-[11px] text-slate-300 mt-0.5">Live 3D Isometric Campus &amp; Task Simulator</p>
+      </div>
+    </div>
+
+    <!-- Right Controls: Day/Night, Auto Cycle, Labels Toggle, Speed -->
+    <div class="pointer-events-auto flex flex-wrap items-center gap-1.5 bg-slate-900/80 backdrop-blur-md p-1.5 rounded-2xl border border-white/15 shadow-lg text-xs text-white">
+      <!-- Day / Night Toggle -->
+      <button id="btn-theme" class="flex items-center gap-1.5 px-3 py-2 rounded-xl font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 transition shadow-sm cursor-pointer" title="Switch Day / Night">
+        <span id="theme-icon">🌙</span>
+        <span id="theme-label">Night Mode</span>
+      </button>
+
+      <!-- Auto Day/Night Cycle -->
+      <button id="btn-autocycle" class="px-2.5 py-2 rounded-xl font-medium bg-white/10 hover:bg-white/20 text-slate-200 transition cursor-pointer" title="Automatically cycle Day and Night">
+        Auto: Off
+      </button>
+
+      <!-- Toggle Floating Badges -->
+      <button id="btn-labels" class="px-2.5 py-2 rounded-xl font-medium bg-sky-500/25 text-sky-300 border border-sky-400/30 hover:bg-sky-500/35 transition cursor-pointer" title="Show/Hide Status Bubbles">
+        💬 Bubbles
+      </button>
+
+      <!-- Simulation Speed -->
+      <div class="flex items-center bg-slate-950/60 rounded-xl p-0.5 border border-white/10">
+        <button data-speed="0" class="speed-btn px-2 py-1.5 rounded-lg text-[11px] font-semibold text-slate-400 hover:text-white transition cursor-pointer">⏸</button>
+        <button data-speed="1" class="speed-btn px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-white/15 text-white transition cursor-pointer">1x</button>
+        <button data-speed="2.5" class="speed-btn px-2 py-1.5 rounded-lg text-[11px] font-semibold text-slate-400 hover:text-white transition cursor-pointer">2x</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Bottom Control Dock: Camera Presets & Live Status Bubble Editor -->
+  <div class="fixed bottom-3 left-3 right-3 z-20 flex flex-col md:flex-row items-stretch md:items-end justify-between gap-2.5 pointer-events-none">
+    <!-- Camera Angles -->
+    <div class="pointer-events-auto flex items-center gap-1.5 overflow-x-auto bg-slate-900/80 backdrop-blur-md p-1.5 rounded-2xl border border-white/15 shadow-lg text-xs text-white">
+      <span class="text-[11px] font-semibold text-slate-400 px-2 hidden sm:inline">🎥 View:</span>
+      <button data-cam="overview" class="cam-btn px-3 py-2 rounded-xl font-semibold bg-sky-500 text-slate-950 transition cursor-pointer whitespace-nowrap">Overview</button>
+      <button data-cam="desks" class="cam-btn px-3 py-2 rounded-xl font-medium bg-white/10 hover:bg-white/20 text-slate-200 transition cursor-pointer whitespace-nowrap">Office Desks</button>
+      <button data-cam="court" class="cam-btn px-3 py-2 rounded-xl font-medium bg-white/10 hover:bg-white/20 text-slate-200 transition cursor-pointer whitespace-nowrap">Basketball Court</button>
+      <button data-cam="breakroom" class="cam-btn px-3 py-2 rounded-xl font-medium bg-white/10 hover:bg-white/20 text-slate-200 transition cursor-pointer whitespace-nowrap">Breakroom</button>
+      <button data-cam="boardroom" class="cam-btn px-3 py-2 rounded-xl font-medium bg-white/10 hover:bg-white/20 text-slate-200 transition cursor-pointer whitespace-nowrap">Conference</button>
+    </div>
+
+    <!-- Interactive Task / Status Bubble Customizer -->
+    <div class="pointer-events-auto bg-slate-900/85 backdrop-blur-md p-2.5 rounded-2xl border border-white/15 shadow-lg text-white flex flex-col sm:flex-row items-stretch sm:items-center gap-2 max-w-xl w-full md:w-auto">
+      <div class="flex items-center gap-2">
+        <span class="text-[11px] font-semibold text-sky-400 whitespace-nowrap">✏️ Task Bubble:</span>
+        <select id="agent-select" class="bg-slate-800 text-white text-xs rounded-xl px-2.5 py-2 border border-white/15 focus:outline-none focus:border-sky-400 cursor-pointer">
+          <!-- Populated dynamically -->
+        </select>
+      </div>
+      <div class="flex items-center gap-1.5 flex-1">
+        <input
+          id="status-input"
+          type="text"
+          maxlength="52"
+          placeholder="Type custom status..."
+          class="w-full sm:w-56 bg-slate-800/90 text-white text-xs rounded-xl px-3 py-2 border border-white/15 focus:outline-none focus:border-sky-400"
+        />
+        <button id="btn-update-status" class="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition cursor-pointer whitespace-nowrap">
+          Update
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Subtle Hint Toast -->
+  <div id="toast-msg" class="fixed top-20 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full bg-slate-900/90 text-white text-xs font-medium border border-white/15 shadow-xl opacity-0 pointer-events-none transition-opacity duration-300">
+    Drag to orbit • Scroll/Pinch to zoom • Click any bubble to edit
+  </div>
+
+  <script>
+    /**
+     * MUNDER DIFFLIN 3D ISOMETRIC OFFICE SIMULATION
+     * Built with Three.js (r128) in a single self-contained HTML file.
+     * Features:
+     * - Full isometric campus diorama (Basketball court, Breakroom, Cubicles, Conference Room, Street & Bus)
+     * - Smooth Day / Night lighting & emissive window/lamp/screen transitions
+     * - Animated characters (typing, ping-pong, shooting hoops, walking, boardroom meeting)
+     * - 3D-projected HTML status bubbles with live user customization
+     */
+
+    // Global state
+    let scene, camera, renderer, controls;
+    let isNight = false;
+    let autoCycle = false;
+    let simSpeed = 1;
+    let showLabels = true;
+    let simTime = 0;
+    let cycleTimer = 0;
+
+    // Collections for dynamic animation & lighting
+    const agents = [];
+    const vehicles = [];
+    const streetLights = [];
+    const officeLights = [];
+    const emissiveScreens = [];
+    const emissiveWindows = [];
+    let sunLight, hemiLight, ambientLight;
+    let basketball, pingPongBall;
+
+    // Camera transition state
+    let camTransition = null;
+    const CAM_PRESETS = {
+      overview:  { pos: new THREE.Vector3(-24, 26, 28), target: new THREE.Vector3(1, 0, 1) },
+      desks:     { pos: new THREE.Vector3(2, 13, 14),   target: new THREE.Vector3(5, 1, -2) },
+      court:     { pos: new THREE.Vector3(-24, 15, 16), target: new THREE.Vector3(-12, 1, -1) },
+      breakroom: { pos: new THREE.Vector3(-11, 13, 16), target: new THREE.Vector3(-4, 1, 2) },
+      boardroom: { pos: new THREE.Vector3(17, 13, 14),  target: new THREE.Vector3(14, 1, -3) }
+    };
+
+    // Procedural Canvas Textures (Basketball court wood & lines, asphalt crosswalk)
+    function createCourtTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 512;
+      const ctx = canvas.getContext('2d');
+
+      // Warm hardwood floor
+      ctx.fillStyle = '#c68b59';
+      ctx.fillRect(0, 0, 512, 512);
+
+      // Subtle wood planks
+      ctx.fillStyle = 'rgba(139, 85, 42, 0.16)';
+      for (let y = 0; y < 512; y += 16) {
+        if ((y / 16) % 2 === 0) ctx.fillRect(0, y, 512, 8);
+      }
+
+      // Court markings in crisp white
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+      ctx.lineWidth = 5;
+
+      // Outer boundary
+      ctx.strokeRect(24, 24, 464, 464);
+
+      // Center line & center circle
+      ctx.beginPath();
+      ctx.moveTo(24, 256);
+      ctx.lineTo(488, 256);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(256, 256, 54, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Top key & three-point arc
+      ctx.strokeRect(196, 24, 120, 96);
+      ctx.beginPath();
+      ctx.arc(256, 120, 42, 0, Math.PI);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(256, 52, 145, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.stroke();
+
+      // Bottom key & three-point arc
+      ctx.strokeRect(196, 392, 120, 96);
+      ctx.beginPath();
+      ctx.arc(256, 392, 42, Math.PI, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(256, 460, 145, 1.15 * Math.PI, 1.85 * Math.PI);
+      ctx.stroke();
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.anisotropy = 4;
+      return tex;
+    }
+
+    function createCarpetTexture(baseHex, lineHex) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, 128, 128);
+      ctx.strokeStyle = lineHex;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(1, 1, 126, 126);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(14, 10);
+      return tex;
+    }
+
+    // Helper: Create standard shadowed mesh
+    function makeBox(w, h, d, color, x = 0, y = 0, z = 0, parent = scene) {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.75, metalness: 0.05 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      parent.add(mesh);
+      return mesh;
+    }
+
+    // Initialize Three.js Scene, Camera, Lights & Environment
+    function initScene() {
+      const container = document.getElementById('canvas-container');
+
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xdbeafe);
+      scene.fog = new THREE.FogExp2(0xdbeafe, 0.0075);
+
+      // Isometric-feel perspective camera (low FOV gives crisp architectural isometric look)
+      const aspect = window.innerWidth / window.innerHeight;
+      camera = new THREE.PerspectiveCamera(32, aspect, 0.1, 250);
+      camera.position.copy(CAM_PRESETS.overview.pos);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      container.appendChild(renderer.domElement);
+
+      // OrbitControls for smooth mouse & touch navigation
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.target.copy(CAM_PRESETS.overview.target);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.06;
+      controls.maxPolarAngle = Math.PI / 2.15;
+      controls.minDistance = 10;
+      controls.maxDistance = 68;
+      controls.update();
+
+      // Cancel preset transition if user manually grabs camera
+      controls.addEventListener('start', () => {
+        camTransition = null;
+      });
+
+      setupLights();
+      buildEnvironment();
+      buildBasketballCourt();
+      buildOfficeBuilding();
+      buildStreetAndVehicles();
+      spawnCharacters();
+      populateUI();
+
+      window.addEventListener('resize', onWindowResize);
+      showToast('Drag to orbit • Scroll to zoom • Click any status bubble to edit');
+    }
+
+    function setupLights() {
+      ambientLight = new THREE.AmbientLight(0xffffff, 0.45);
+      scene.add(ambientLight);
+
+      hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x64748b, 0.55);
+      scene.add(hemiLight);
+
+      sunLight = new THREE.DirectionalLight(0xfffbeb, 1.15);
+      sunLight.position.set(-22, 34, 20);
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.width = 2048;
+      sunLight.shadow.mapSize.height = 2048;
+      sunLight.shadow.camera.near = 5;
+      sunLight.shadow.camera.far = 95;
+      const d = 28;
+      sunLight.shadow.camera.left = -d;
+      sunLight.shadow.camera.right = d;
+      sunLight.shadow.camera.top = d;
+      sunLight.shadow.camera.bottom = -d;
+      sunLight.shadow.bias = -0.0005;
+      scene.add(sunLight);
+    }
+
+    // Build ground base, parking lot, sidewalks, and green park corner
+    function buildEnvironment() {
+      // Main ground slab
+      makeBox(90, 1.2, 70, 0x475569, 0, -0.6, 0);
+
+      // Back parking lot asphalt
+      makeBox(54, 0.08, 16, 0x52525b, 0, 0.02, -13);
+
+      // Parking bay white stripes
+      for (let x = -22; x <= 22; x += 4.2) {
+        makeBox(0.16, 0.09, 4.5, 0xe2e8f0, x, 0.04, -17.5);
+      }
+
+      // Main campus concrete sidewalk platform
+      makeBox(44, 0.25, 18.5, 0xe2e8f0, -1, 0.125, 0.2);
+
+      // Front main avenue asphalt road
+      makeBox(90, 0.08, 10, 0x334155, 0, 0.02, 14.5);
+
+      // Left cross-street
+      makeBox(10, 0.08, 70, 0x334155, -28, 0.02, 0);
+
+      // Dashed center road lines
+      for (let x = -20; x <= 38; x += 4.5) {
+        makeBox(2.2, 0.09, 0.18, 0xf8fafc, x, 0.04, 14.5);
+      }
+
+      // Pedestrian crosswalk stripes at bottom-left corner
+      for (let z = 10.5; z <= 18.5; z += 1.3) {
+        makeBox(2.6, 0.09, 0.65, 0xf8fafc, -21, 0.04, z);
+      }
+      for (let x = -31.5; x <= -24.5; x += 1.3) {
+        makeBox(0.65, 0.09, 2.6, 0xf8fafc, x, 0.04, 8.2);
+      }
+
+      // Bottom-right lush green park patch with trees
+      makeBox(26, 0.24, 14, 0x65a30d, 17, 0.12, 26.5);
+      const parkTreeCoords = [
+        [7, 23], [11, 21], [15, 24], [20, 21.5], [24, 23], [13, 27], [18, 28], [23, 27]
+      ];
+      parkTreeCoords.forEach(([tx, tz]) => createTree(tx, 0.24, tz, 1.05));
+
+      // Top-left garden strip
+      makeBox(16, 0.24, 8, 0x65a30d, -22, 0.12, -16);
+      createTree(-24, 0.24, -15, 1.1);
+      createTree(-18, 0.24, -16, 0.95);
+    }
+
+    // Stylized low-poly tree
+    function createTree(x, y, z, scale = 1) {
+      const group = new THREE.Group();
+      group.position.set(x, y, z);
+      group.scale.setScalar(scale);
+
+      const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16, 0.24, 1.3, 8),
+        new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 })
+      );
+      trunk.position.y = 0.65;
+      trunk.castShadow = true;
+      group.add(trunk);
+
+      const crownMat = new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.7 });
+      const c1 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05, 1), crownMat);
+      c1.position.y = 1.85;
+      c1.castShadow = true;
+      group.add(c1);
+
+      const c2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75, 1), crownMat);
+      c2.position.set(0.45, 2.35, 0.25);
+      c2.castShadow = true;
+      group.add(c2);
+
+      scene.add(group);
+    }
+
+    // Outdoor Basketball Court on the left side of the campus
+    function buildBasketballCourt() {
+      const courtGroup = new THREE.Group();
+      courtGroup.position.set(-14.5, 0.26, -0.5);
+      scene.add(courtGroup);
+
+      // Court wooden surface with procedural white lines
+      const courtMat = new THREE.MeshStandardMaterial({
+        map: createCourtTexture(),
+        roughness: 0.55,
+        metalness: 0.05
+      });
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(13.5, 0.08, 14.5), courtMat);
+      floor.receiveShadow = true;
+      courtGroup.add(floor);
+
+      // Chain-link perimeter fence posts & semi-transparent mesh
+      const fenceMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        transparent: true,
+        opacity: 0.32,
+        side: THREE.DoubleSide
+      });
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.6, roughness: 0.4 });
+
+      // Back fence (North)
+      const northFence = new THREE.Mesh(new THREE.PlaneGeometry(13.6, 2.4), fenceMat);
+      northFence.position.set(0, 1.2, -7.3);
+      courtGroup.add(northFence);
+
+      // Left fence (West)
+      const westFence = new THREE.Mesh(new THREE.PlaneGeometry(14.6, 2.4), fenceMat);
+      westFence.rotation.y = Math.PI / 2;
+      westFence.position.set(-6.8, 1.2, 0);
+      courtGroup.add(westFence);
+
+      // Fence posts
+      for (let x = -6.8; x <= 6.8; x += 3.4) {
+        const p = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.5, 6), postMat);
+        p.position.set(x, 1.25, -7.3);
+        courtGroup.add(p);
+      }
+      for (let z = -7.3; z <= 7.3; z += 3.65) {
+        const p = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.5, 6), postMat);
+        p.position.set(-6.8, 1.25, z);
+        courtGroup.add(p);
+      }
+
+      // Two Basketball Hoops (North & South ends)
+      createHoop(courtGroup, 0, -6.5, 0);
+      createHoop(courtGroup, 0, 6.5, Math.PI);
+
+      // Spectator bleacher bench on West side
+      makeBox(0.8, 0.35, 5.2, 0x78350f, -5.8, 0.2, -1.5, courtGroup);
+
+      // Bouncing Basketball
+      basketball = new THREE.Mesh(
+        new THREE.SphereGeometry(0.22, 14, 14),
+        new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.5 })
+      );
+      basketball.position.set(-14.5, 0.6, -2.5);
+      basketball.castShadow = true;
+      scene.add(basketball);
+    }
+
+    function createHoop(parent, x, z, rotY) {
+      const hoop = new THREE.Group();
+      hoop.position.set(x, 0, z);
+      hoop.rotation.y = rotY;
+
+      // Pole
+      makeBox(0.16, 2.8, 0.16, 0x1e293b, 0, 1.4, -0.35, hoop);
+      // Backboard
+      const board = makeBox(1.35, 0.85, 0.08, 0xf8fafc, 0, 2.55, 0.05, hoop);
+      // Red shooter square
+      makeBox(0.55, 0.4, 0.09, 0xef4444, 0, 2.48, 0.06, hoop);
+
+      // Orange Rim
+      const rim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.26, 0.03, 8, 18),
+        new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4 })
+      );
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(0, 2.32, 0.36);
+      hoop.add(rim);
+
+      parent.add(hoop);
+    }
+
+    // Main Munder Difflin Office Building (Cutaway Walls + Detailed Interior Rooms)
+    function buildOfficeBuilding() {
+      const bGroup = new THREE.Group();
+      bGroup.position.set(6.2, 0.26, -0.5);
+      scene.add(bGroup);
+
+      // Office Carpet Floor
+      const carpetMat = new THREE.MeshStandardMaterial({
+        map: createCarpetTexture('#cbd5e1', '#94a3b8'),
+        roughness: 0.85
+      });
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(27.5, 0.08, 14.5), carpetMat);
+      floor.receiveShadow = true;
+      bGroup.add(floor);
+
+      // Warm wooden floor patch for Breakroom / Kitchen (left wing of building)
+      makeBox(8.5, 0.09, 14.4, 0xd6b084, -9.4, 0.01, 0, bGroup);
+
+      // Exterior Cutaway Walls (Tall back walls, lower front walls so interior stays visible)
+      const wallColor = 0xf8fafc;
+      const trimColor = 0x334155;
+
+      // Back North Wall
+      makeBox(27.6, 2.5, 0.25, wallColor, 0, 1.25, -7.25, bGroup);
+      makeBox(27.6, 0.12, 0.3, trimColor, 0, 2.52, -7.25, bGroup);
+
+      // Left West Wall (separating office from basketball court)
+      makeBox(0.25, 2.5, 14.5, wallColor, -13.75, 1.25, 0, bGroup);
+
+      // Right East Wall (conference room side)
+      makeBox(0.25, 2.2, 14.5, wallColor, 13.75, 1.1, 0, bGroup);
+
+      // Front South Cutaway Wall (low profile with doorway gap)
+      makeBox(15.5, 1.05, 0.25, wallColor, -5.8, 0.525, 7.25, bGroup);
+      makeBox(9.5, 1.05, 0.25, wallColor, 9.0, 0.525, 7.25, bGroup);
+
+      // --- ZONE 1: BREAKROOM, KITCHEN & PING-PONG LOUNGE (x: -13.5 to -5.2) ---
+      // Kitchen counter & refrigerator
+      makeBox(3.4, 0.95, 0.8, 0xb45309, -11.5, 0.48, 2.2, bGroup);
+      makeBox(3.5, 0.08, 0.88, 0xf8fafc, -11.5, 0.98, 2.2, bGroup);
+      // Silver Fridge
+      makeBox(0.95, 2.0, 0.9, 0x94a3b8, -12.8, 1.0, 0.2, bGroup);
+      // Red & Purple Vending Machines
+      const redVend = makeBox(0.95, 1.95, 0.85, 0xdc2626, -8.5, 0.98, 3.3, bGroup);
+      const purpleVend = makeBox(0.95, 1.95, 0.85, 0x7e22ce, -5.6, 0.98, -3.5, bGroup);
+      emissiveScreens.push(redVend, purpleVend);
+
+      // Two Round Dining Tables with Chairs
+      createDiningSet(bGroup, -11.6, 4.8);
+      createDiningSet(bGroup, -9.2, 4.8);
+
+      // Lounge Couch & Wall TV ("Chilling" / "Watching TV")
+      makeBox(0.22, 1.8, 3.2, wallColor, -9.8, 0.9, -1.6, bGroup);
+      const wallTV = makeBox(0.12, 0.85, 1.5, 0x0f172a, -9.65, 1.35, -1.6, bGroup);
+      const tvScreen = makeBox(0.05, 0.72, 1.36, 0x38bdf8, -9.58, 1.35, -1.6, bGroup);
+      tvScreen.material = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.6 });
+      emissiveScreens.push(tvScreen);
+
+      // Blue Sofa facing TV
+      makeBox(0.9, 0.55, 2.2, 0x475569, -7.9, 0.28, -1.6, bGroup);
+      makeBox(0.25, 0.95, 2.2, 0x334155, -7.55, 0.48, -1.6, bGroup);
+
+      // Blue Ping-Pong Table
+      const ppGroup = new THREE.Group();
+      ppGroup.position.set(-6.8, 0, -5.0);
+      makeBox(2.6, 0.08, 1.45, 0x0284c7, 0, 0.78, 0, ppGroup);
+      makeBox(2.64, 0.09, 0.05, 0xffffff, 0, 0.79, 0, ppGroup); // center line
+      makeBox(0.04, 0.22, 1.52, 0xf8fafc, 0, 0.91, 0, ppGroup); // net
+      makeBox(0.12, 0.75, 0.12, 0x1e293b, -1.0, 0.38, -0.5, ppGroup);
+      makeBox(0.12, 0.75, 0.12, 0x1e293b, 1.0, 0.38, -0.5, ppGroup);
+      makeBox(0.12, 0.75, 0.12, 0x1e293b, -1.0, 0.38, 0.5, ppGroup);
+      makeBox(0.12, 0.75, 0.12, 0x1e293b, 1.0, 0.38, 0.5, ppGroup);
+      bGroup.add(ppGroup);
+
+      // Animated Ping-Pong Ball
+      pingPongBall = new THREE.Mesh(
+        new THREE.SphereGeometry(0.07, 10, 10),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfef08a, emissiveIntensity: 0.4 })
+      );
+      pingPongBall.position.set(6.2 - 6.8, 1.25, -0.5 - 5.0);
+      scene.add(pingPongBall);
+
+      // --- ZONE 2: RESTROOMS (Lower Middle, x: -4.2 to 0.5, z: 2.2 to 7.0) ---
+      makeBox(4.8, 1.4, 0.18, wallColor, -1.8, 0.7, 2.2, bGroup);
+      for (let rx = -3.4; rx <= -0.2; rx += 1.6) {
+        makeBox(0.15, 1.35, 2.4, wallColor, rx, 0.68, 3.4, bGroup);
+        // White porcelain toilet fixture
+        makeBox(0.45, 0.45, 0.55, 0xffffff, rx + 0.75, 0.25, 2.7, bGroup);
+      }
+
+      // --- ZONE 3: WORKSPACE CUBICLES & EXECUTIVE DESKS (x: -4.5 to 9.2) ---
+      // Glass & drywall cubicle dividers
+      const glassMat = new THREE.MeshStandardMaterial({
+        color: 0xbae6fd,
+        transparent: true,
+        opacity: 0.42,
+        roughness: 0.15
+      });
+
+      const cubiclePartitions = [
+        [-4.5, 1.6, -4.5, 0.18, 1.6, 5.2],
+        [-0.8, 1.6, -4.5, 0.18, 1.6, 5.2],
+        [3.2, 1.6, -4.5, 0.18, 1.6, 5.2],
+        [7.6, 1.6, -4.5, 0.18, 1.6, 5.2],
+        [1.2, 1.2, 2.5, 0.18, 1.2, 4.2],
+        [5.4, 1.2, 2.5, 0.18, 1.2, 4.2]
+      ];
+      cubiclePartitions.forEach(([px, py, pz, pw, ph, pd]) => {
+        makeBox(pw, ph, pd, wallColor, px, py * 0.5, pz, bGroup);
+      });
+
+      // Frosted glass mid-corridor dividers
+      const glassDiv1 = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.25, 0.12), glassMat);
+      glassDiv1.position.set(1.5, 0.65, -0.6);
+      bGroup.add(glassDiv1);
+
+      const glassDiv2 = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.25, 0.12), glassMat);
+      glassDiv2.position.set(7.4, 0.65, -0.6);
+      bGroup.add(glassDiv2);
+
+      // Workstations with glowing dual monitors & ergonomic chairs
+      createWorkstation(bGroup, -3.1, -5.4, 0);
+      createWorkstation(bGroup, 0.8, -5.4, 0);
+      createWorkstation(bGroup, 5.2, -5.4, 0); // Executive desk
+      createWorkstation(bGroup, 2.9, 2.6, Math.PI); // Main creator desk ("Working on December shorts: pick 5 topics")
+      createWorkstation(bGroup, 6.8, 2.6, Math.PI);
+
+      // Server rack / Storage shelf
+      makeBox(1.8, 1.9, 0.75, 0x1e293b, 8.8, 0.95, 0.5, bGroup);
+
+      // Potted Office Plants
+      createIndoorPlant(bGroup, 7.1, -6.5);
+      createIndoorPlant(bGroup, -4.0, -6.5);
+      createIndoorPlant(bGroup, 13.0, -6.5);
+
+      // --- ZONE 4: CONFERENCE / BOARDROOM (Far Right, x: 9.5 to 13.5) ---
+      // Large oval mahogany conference table
+      const tableGeo = new THREE.CylinderGeometry(1.15, 1.15, 0.12, 24);
+      tableGeo.scale(1.0, 1.0, 2.3);
+      const tableMesh = new THREE.Mesh(
+        tableGeo,
+        new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.35, metalness: 0.1 })
+      );
+      tableMesh.position.set(11.4, 0.78, -2.5);
+      tableMesh.castShadow = true;
+      tableMesh.receiveShadow = true;
+      bGroup.add(tableMesh);
+      makeBox(0.6, 0.75, 2.6, 0x1e293b, 11.4, 0.38, -2.5, bGroup);
+
+      // Conference chairs around oval table
+      for (let cz = -4.4; cz <= -0.6; cz += 1.25) {
+        makeBox(0.48, 0.45, 0.48, 0x1e293b, 10.0, 0.25, cz, bGroup);
+        makeBox(0.48, 0.45, 0.48, 0x1e293b, 12.8, 0.25, cz, bGroup);
+      }
+
+      // Warm Interior Office Point Lights (Illuminate nicely at Night!)
+      const roomLightCoords = [
+        [-9.5, 3.2, 1.5],
+        [-2.0, 3.2, -3.5],
+        [4.5, 3.2, -3.5],
+        [4.5, 3.2, 3.0],
+        [11.4, 3.2, -2.5]
+      ];
+      roomLightCoords.forEach(([lx, ly, lz]) => {
+        const pt = new THREE.PointLight(0xffedd5, 0.25, 13);
+        pt.position.set(lx, ly, lz);
+        bGroup.add(pt);
+        officeLights.push(pt);
+      });
+    }
+
+    function createDiningSet(parent, x, z) {
+      const top = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.85, 0.85, 0.08, 16),
+        new THREE.MeshStandardMaterial({ color: 0xe7c697, roughness: 0.5 })
+      );
+      top.position.set(x, 0.75, z);
+      top.castShadow = true;
+      parent.add(top);
+      makeBox(0.15, 0.74, 0.15, 0x334155, x, 0.37, z, parent);
+
+      const offsets = [[0.95, 0], [-0.95, 0], [0, 0.95], [0, -0.95]];
+      offsets.forEach(([ox, oz]) => {
+        makeBox(0.42, 0.42, 0.42, 0xb45309, x + ox, 0.22, z + oz, parent);
+      });
+    }
+
+    function createWorkstation(parent, x, z, rotY) {
+      const ws = new THREE.Group();
+      ws.position.set(x, 0, z);
+      ws.rotation.y = rotY;
+
+      // Desk surface & legs
+      makeBox(2.1, 0.08, 0.95, 0xf8fafc, 0, 0.75, 0, ws);
+      makeBox(0.08, 0.74, 0.85, 0x475569, -0.95, 0.37, 0, ws);
+      makeBox(0.08, 0.74, 0.85, 0x475569, 0.95, 0.37, 0, ws);
+
+      // Dual Glowing Monitors
+      [-0.38, 0.38].forEach((mx) => {
+        makeBox(0.08, 0.22, 0.08, 0x1e293b, mx, 0.86, -0.25, ws);
+        const screen = new THREE.Mesh(
+          new THREE.BoxGeometry(0.62, 0.38, 0.04),
+          new THREE.MeshStandardMaterial({
+            color: 0xe0f2fe,
+            emissive: 0x38bdf8,
+            emissiveIntensity: 0.55
+          })
+        );
+        screen.position.set(mx, 1.08, -0.24);
+        ws.add(screen);
+        emissiveScreens.push(screen);
+      });
+
+      // Rolling Office Chair
+      makeBox(0.55, 0.1, 0.55, 0x1e293b, 0, 0.45, 0.55, ws);
+      makeBox(0.52, 0.65, 0.1, 0x0f172a, 0, 0.8, 0.8, ws);
+      makeBox(0.1, 0.42, 0.1, 0x64748b, 0, 0.21, 0.55, ws);
+
+      parent.add(ws);
+    }
+
+    function createIndoorPlant(parent, x, z) {
+      const pot = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.26, 0.2, 0.45, 10),
+        new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.7 })
+      );
+      pot.position.set(x, 0.23, z);
+      parent.add(pot);
+
+      const leaves = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(0.42, 1),
+        new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.6 })
+      );
+      leaves.position.set(x, 0.72, z);
+      parent.add(leaves);
+    }
+
+    // Street Lamps, Sidewalk Trees, Parked Cars & Animated City Bus
+    function buildStreetAndVehicles() {
+      // Sidewalk trees along front avenue
+      const sidewalkTrees = [-8.5, 4.5, 13.5, 22.0];
+      sidewalkTrees.forEach((tx) => createTree(tx, 0.25, 8.3, 0.88));
+
+      // Glowing Street Lamps along front sidewalk
+      for (let lx = -13; lx <= 21; lx += 5.5) {
+        createStreetLamp(lx, 0.25, 9.1);
+      }
+
+      // Parked Cars in Back Lot (matching red, blue, silver cars in screenshot)
+      createCar(-10.5, 0.1, -12.5, 0xb91c1c, -0.45);
+      createCar(-4.2, 0.1, -15.2, 0x2563eb, 0.15);
+      createCar(15.5, 0.1, -12.2, 0xcbd5e1, 0.45);
+
+      // Animated City Bus driving along front road
+      const bus = createBus();
+      bus.position.set(4, 0.12, 12.6);
+      scene.add(bus);
+      vehicles.push({ mesh: bus, speed: 4.2, minX: -24, maxX: 36 });
+
+      // Animated Passing Blue Sedan on opposite lane
+      const sedan = createCar(24, 0.1, 16.4, 0x1d4ed8, Math.PI);
+      vehicles.push({ mesh: sedan, speed: -6.5, minX: -24, maxX: 36 });
+    }
+
+    function createStreetLamp(x, y, z) {
+      const lamp = new THREE.Group();
+      lamp.position.set(x, y, z);
+
+      makeBox(0.1, 3.1, 0.1, 0x1e293b, 0, 1.55, 0, lamp);
+      makeBox(0.1, 0.08, 0.65, 0x1e293b, 0, 3.08, 0.25, lamp);
+
+      const bulb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.14, 10, 10),
+        new THREE.MeshStandardMaterial({
+          color: 0xfef08a,
+          emissive: 0xfde047,
+          emissiveIntensity: 0.2
+        })
+      );
+      bulb.position.set(0, 3.02, 0.5);
+      lamp.add(bulb);
+
+      const spot = new THREE.PointLight(0xfef08a, 0, 9);
+      spot.position.set(0, 2.8, 0.5);
+      lamp.add(spot);
+
+      streetLights.push({ bulb, spot });
+      scene.add(lamp);
+    }
+
+    function createCar(x, y, z, colorHex, rotY) {
+      const car = new THREE.Group();
+      car.position.set(x, y, z);
+      car.rotation.y = rotY;
+
+      // Body
+      makeBox(3.4, 0.68, 1.65, colorHex, 0, 0.52, 0, car);
+      // Cabin
+      makeBox(1.85, 0.58, 1.42, colorHex, -0.15, 1.12, 0, car);
+      // Windows
+      makeBox(1.9, 0.42, 1.46, 0x1e293b, -0.15, 1.12, 0, car);
+
+      // Headlights & Taillights
+      const headMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfef08a, emissiveIntensity: 0.9 });
+      const tailMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.9 });
+
+      const hl1 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 0.28), headMat);
+      hl1.position.set(1.71, 0.55, 0.52);
+      const hl2 = hl1.clone();
+      hl2.position.z = -0.52;
+
+      const tl1 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 0.28), tailMat);
+      tl1.position.set(-1.71, 0.55, 0.52);
+      const tl2 = tl1.clone();
+      tl2.position.z = -0.52;
+
+      car.add(hl1, hl2, tl1, tl2);
+
+      // Wheels
+      const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 12);
+      wheelGeo.rotateX(Math.PI / 2);
+      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x0f172a });
+      [[-1.05, 0.82], [1.05, 0.82], [-1.05, -0.82], [1.05, -0.82]].forEach(([wx, wz]) => {
+        const w = new THREE.Mesh(wheelGeo, wheelMat);
+        w.position.set(wx, 0.32, wz);
+        car.add(w);
+      });
+
+      scene.add(car);
+      return car;
+    }
+
+    function createBus() {
+      const bus = new THREE.Group();
+      // Lower blue stripe & upper white body
+      makeBox(6.6, 0.85, 2.1, 0x3b82f6, 0, 0.72, 0, bus);
+      makeBox(6.6, 1.15, 2.1, 0xf8fafc, 0, 1.72, 0, bus);
+      // Dark tinted passenger windows
+      makeBox(6.2, 0.65, 2.14, 0x1e293b, 0, 1.75, 0, bus);
+
+      const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.26, 14);
+      wheelGeo.rotateX(Math.PI / 2);
+      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x0f172a });
+      [[-2.1, 1.02], [2.1, 1.02], [-2.1, -1.02], [2.1, -1.02]].forEach(([wx, wz]) => {
+        const w = new THREE.Mesh(wheelGeo, wheelMat);
+        w.position.set(wx, 0.42, wz);
+        bus.add(w);
+      });
+
+      return bus;
+    }
+
+    // Create stylized 3D miniature character
+    function createPersonMesh(shirtColor, pantsColor, skinColor = 0xf1c27d) {
+      const person = new THREE.Group();
+
+      // Legs
+      const legMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.8 });
+      const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.14), legMat);
+      leftLeg.position.set(-0.09, 0.22, 0);
+      leftLeg.castShadow = true;
+
+      const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.14), legMat);
+      rightLeg.position.set(0.09, 0.22, 0);
+      rightLeg.castShadow = true;
+
+      // Torso
+      const torso = new THREE.Mesh(
+        new THREE.BoxGeometry(0.36, 0.48, 0.22),
+        new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.7 })
+      );
+      torso.position.y = 0.66;
+      torso.castShadow = true;
+
+      // Head
+      const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 12, 12),
+        new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.6 })
+      );
+      head.position.y = 1.08;
+      head.castShadow = true;
+
+      // Hair cap
+      const hair = new THREE.Mesh(
+        new THREE.SphereGeometry(0.188, 12, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 })
+      );
+      hair.position.y = 1.1;
+
+      person.add(leftLeg, rightLeg, torso, head, hair);
+      person.userData = { leftLeg, rightLeg, torso, head };
+      scene.add(person);
+      return person;
+    }
+
+    // Spawn Office Workers, Basketball Players, Lounge Visitors & Pedestrians
+    function spawnCharacters() {
+      const labelsLayer = document.getElementById('labels-layer');
+
+      const roster = [
+        {
+          id: 'shorts-lead',
+          name: 'Alex (Content Lead)',
+          status: 'Working on December shorts: pick 5 topics',
+          x: 9.1, y: 0.28, z: 2.6,
+          rotY: 0,
+          shirt: 0x0ea5e9, pants: 0x1e293b,
+          behavior: 'typing'
+        },
+        {
+          id: 'chilling',
+          name: 'Sam (Breakroom)',
+          status: 'Chilling',
+          x: -1.7, y: 0.28, z: -3.2,
+          rotY: -Math.PI / 2,
+          shirt: 0xf97316, pants: 0x334155,
+          behavior: 'sitting'
+        },
+        {
+          id: 'watching-tv',
+          name: 'Jamie (Lounge)',
+          status: 'Watching TV',
+          x: -1.7, y: 0.28, z: -1.6,
+          rotY: -Math.PI / 2,
+          shirt: 0x8b5cf6, pants: 0x0f172a,
+          behavior: 'sitting'
+        },
+        {
+          id: 'ping-pong-1',
+          name: 'Taylor (Ping-Pong)',
+          status: 'Ping-pong rally 🏓',
+          x: -2.2, y: 0.28, z: -5.5,
+          rotY: 0.3,
+          shirt: 0x10b981, pants: 0x1e293b,
+          behavior: 'pingpong'
+        },
+        {
+          id: 'dev-1',
+          name: 'Jordan (Editor)',
+          status: 'Editing video hooks',
+          x: 3.1, y: 0.28, z: -5.3,
+          rotY: Math.PI,
+          shirt: 0xec4899, pants: 0x1e293b,
+          behavior: 'typing'
+        },
+        {
+          id: 'exec-1',
+          name: 'Morgan (Director)',
+          status: 'Reviewing analytics',
+          x: 11.4, y: 0.28, z: -5.3,
+          rotY: Math.PI,
+          shirt: 0x334155, pants: 0x0f172a,
+          behavior: 'typing'
+        },
+        {
+          id: 'hooper-1',
+          name: 'Chris (Hoops)',
+          status: 'Shooting 3-pointers 🏀',
+          x: -14.5, y: 0.28, z: -3.2,
+          rotY: Math.PI,
+          shirt: 0xef4444, pants: 0x1e293b,
+          behavior: 'basketball'
+        },
+        {
+          id: 'boardroom-1',
+          name: 'Riley (Strategy)',
+          status: 'Q4 Brainstorming',
+          x: 16.2, y: 0.28, z: -3.0,
+          rotY: Math.PI / 2,
+          shirt: 0x6366f1, pants: 0x1e293b,
+          behavior: 'sitting'
+        }
+      ];
+
+      roster.forEach((item, idx) => {
+        const mesh = createPersonMesh(item.shirt, item.pants);
+        mesh.position.set(item.x, item.y, item.z);
+        mesh.rotation.y = item.rotY;
+
+        // Create floating HTML status badge
+        const bubble = document.createElement('div');
+        bubble.className = 'status-bubble bubble-day';
+        bubble.textContent = item.status;
+        bubble.dataset.index = idx;
+        bubble.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectAgentForEdit(idx);
+        });
+        labelsLayer.appendChild(bubble);
+
+        agents.push({
+          ...item,
+          mesh,
+          bubble,
+          phase: idx * 1.15
+        });
+      });
+
+      // Add extra background pedestrians & court players (without status clutter)
+      const walkers = [
+        { x: -12, z: 8.6, minX: -18, maxX: 18, speed: 1.4, shirt: 0xf59e0b },
+        { x: 6,   z: 8.9, minX: -18, maxX: 20, speed: -1.2, shirt: 0x06b6d4 },
+        { x: -16, z: 2.0, minX: -18, maxX: -11, speed: 1.8, shirt: 0x22c55e },
+        { x: -13, z: -1.0, minX: -17, maxX: -11, speed: -1.6, shirt: 0x3b82f6 }
+      ];
+      walkers.forEach((w, i) => {
+        const mesh = createPersonMesh(w.shirt, 0x1e293b);
+        mesh.position.set(w.x, 0.28, w.z);
+        agents.push({
+          id: `walker-${i}`,
+          name: 'Campus Visitor',
+          status: '',
+          mesh,
+          bubble: null,
+          behavior: 'walk',
+          minX: w.minX,
+          maxX: w.maxX,
+          speed: w.speed,
+          phase: i * 0.9
+        });
+      });
+    }
+
+    // Populate dropdown & bind UI controls
+    function populateUI() {
+      const select = document.getElementById('agent-select');
+      const input = document.getElementById('status-input');
+
+      agents.forEach((ag, idx) => {
+        if (!ag.bubble) return;
+        const opt = document.createElement('option');
+        opt.value = idx;
+        opt.textContent = ag.name;
+        select.appendChild(opt);
+      });
+
+      select.addEventListener('change', () => {
+        const idx = parseInt(select.value, 10);
+        input.value = agents[idx].status;
+        highlightBubble(idx);
+      });
+
+      // Default select first agent ("Working on December shorts: pick 5 topics")
+      select.value = '0';
+      input.value = agents[0].status;
+      highlightBubble(0);
+
+      document.getElementById('btn-update-status').addEventListener('click', () => {
+        const idx = parseInt(select.value, 10);
+        const text = input.value.trim();
+        if (!text) return;
+        agents[idx].status = text;
+        agents[idx].bubble.textContent = text;
+        showToast(`Updated ${agents[idx].name}'s status!`);
+      });
+
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          document.getElementById('btn-update-status').click();
+        }
+      });
+
+      // Day/Night Toggle
+      document.getElementById('btn-theme').addEventListener('click', () => {
+        autoCycle = false;
+        updateAutoCycleBtn();
+        setNightMode(!isNight);
+      });
+
+      // Auto Day/Night Cycle
+      document.getElementById('btn-autocycle').addEventListener('click', () => {
+        autoCycle = !autoCycle;
+        cycleTimer = 0;
+        updateAutoCycleBtn();
+        showToast(autoCycle ? 'Auto Day/Night cycle enabled' : 'Auto cycle turned off');
+      });
+
+      // Show/Hide Floating Bubbles
+      document.getElementById('btn-labels').addEventListener('click', (e) => {
+        showLabels = !showLabels;
+        document.getElementById('labels-layer').style.display = showLabels ? 'block' : 'none';
+        e.currentTarget.classList.toggle('opacity-50', !showLabels);
+      });
+
+      // Speed controls
+      document.querySelectorAll('.speed-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          simSpeed = parseFloat(btn.dataset.speed);
+          document.querySelectorAll('.speed-btn').forEach((b) => {
+            b.classList.remove('bg-white/15', 'text-white');
+            b.classList.add('text-slate-400');
+          });
+          btn.classList.add('bg-white/15', 'text-white');
+          btn.classList.remove('text-slate-400');
+        });
+      });
+
+      // Camera Preset buttons
+      document.querySelectorAll('.cam-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const preset = CAM_PRESETS[btn.dataset.cam];
+          if (!preset) return;
+          camTransition = {
+            startPos: camera.position.clone(),
+            endPos: preset.pos.clone(),
+            startTarget: controls.target.clone(),
+            endTarget: preset.target.clone(),
+            progress: 0
+          };
+          document.querySelectorAll('.cam-btn').forEach((b) => {
+            b.classList.remove('bg-sky-500', 'text-slate-950', 'font-semibold');
+            b.classList.add('bg-white/10', 'text-slate-200', 'font-medium');
+          });
+          btn.classList.add('bg-sky-500', 'text-slate-950', 'font-semibold');
+          btn.classList.remove('bg-white/10', 'text-slate-200', 'font-medium');
+        });
+      });
+    }
+
+    function selectAgentForEdit(idx) {
+      const select = document.getElementById('agent-select');
+      const input = document.getElementById('status-input');
+      select.value = String(idx);
+      input.value = agents[idx].status;
+      input.focus();
+      highlightBubble(idx);
+    }
+
+    function highlightBubble(activeIdx) {
+      agents.forEach((ag, idx) => {
+        if (!ag.bubble) return;
+        ag.bubble.classList.toggle('bubble-selected', idx === activeIdx);
+      });
+    }
+
+    function updateAutoCycleBtn() {
+      const btn = document.getElementById('btn-autocycle');
+      btn.textContent = autoCycle ? 'Auto: On' : 'Auto: Off';
+      btn.classList.toggle('bg-emerald-500/30', autoCycle);
+      btn.classList.toggle('text-emerald-300', autoCycle);
+    }
+
+    // Switch between Sunny Day Mode and Cozy Glowing Night Mode
+    function setNightMode(night) {
+      isNight = night;
+      const themeBtn = document.getElementById('btn-theme');
+      const themeIcon = document.getElementById('theme-icon');
+      const themeLabel = document.getElementById('theme-label');
+      const timeBadge = document.getElementById('time-badge');
+
+      if (isNight) {
+        scene.background.setHex(0x060b19);
+        scene.fog.color.setHex(0x060b19);
+        ambientLight.intensity = 0.22;
+        hemiLight.intensity = 0.22;
+        sunLight.color.setHex(0x6366f1);
+        sunLight.intensity = 0.32;
+
+        // Turn on street lamps & warm office lights
+        streetLights.forEach(({ bulb, spot }) => {
+          bulb.material.emissiveIntensity = 1.6;
+          spot.intensity = 1.4;
+        });
+        officeLights.forEach((pt) => {
+          pt.intensity = 1.15;
+        });
+        emissiveScreens.forEach((sc) => {
+          if (sc.material && sc.material.emissive) {
+            sc.material.emissiveIntensity = 1.1;
+          }
+        });
+
+        themeIcon.textContent = '☀️';
+        themeLabel.textContent = 'Day Mode';
+        themeBtn.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl font-semibold bg-sky-400 hover:bg-sky-300 text-slate-950 transition shadow-sm cursor-pointer';
+        timeBadge.textContent = '🌙 NIGHT SHIFT';
+        timeBadge.className = 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/25 text-indigo-300 border border-indigo-400/30';
+      } else {
+        scene.background.setHex(0xdbeafe);
+        scene.fog.color.setHex(0xdbeafe);
+        ambientLight.intensity = 0.45;
+        hemiLight.intensity = 0.55;
+        sunLight.color.setHex(0xfffbeb);
+        sunLight.intensity = 1.15;
+
+        streetLights.forEach(({ bulb, spot }) => {
+          bulb.material.emissiveIntensity = 0.2;
+          spot.intensity = 0;
+        });
+        officeLights.forEach((pt) => {
+          pt.intensity = 0.22;
+        });
+        emissiveScreens.forEach((sc) => {
+          if (sc.material && sc.material.emissive) {
+            sc.material.emissiveIntensity = 0.45;
+          }
+        });
+
+        themeIcon.textContent = '🌙';
+        themeLabel.textContent = 'Night Mode';
+        themeBtn.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 transition shadow-sm cursor-pointer';
+        timeBadge.textContent = '☀️ DAY SHIFT';
+        timeBadge.className = 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/30';
+      }
+
+      // Update status bubble styling
+      agents.forEach((ag) => {
+        if (!ag.bubble) return;
+        ag.bubble.classList.toggle('bubble-night', isNight);
+        ag.bubble.classList.toggle('bubble-day', !isNight);
+      });
+    }
+
+    // Update 2D screen coordinates for 3D floating HTML bubbles
+    function updateFloatingBubbles() {
+      if (!showLabels) return;
+      const tempV = new THREE.Vector3();
+      const widthHalf = window.innerWidth / 2;
+      const heightHalf = window.innerHeight / 2;
+
+      agents.forEach((ag) => {
+        if (!ag.bubble) return;
+        tempV.copy(ag.mesh.position);
+        tempV.y += 1.55; // Hover cleanly above character's head
+        tempV.project(camera);
+
+        // Hide if behind camera
+        if (tempV.z > 1) {
+          ag.bubble.style.display = 'none';
+          return;
+        }
+
+        const x = (tempV.x * widthHalf) + widthHalf;
+        const y = -(tempV.y * heightHalf) + heightHalf;
+
+        ag.bubble.style.display = 'block';
+        ag.bubble.style.left = `${x.toFixed(1)}px`;
+        ag.bubble.style.top = `${y.toFixed(1)}px`;
+      });
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast-msg');
+      toast.textContent = msg;
+      toast.style.opacity = '1';
+      clearTimeout(toast._timer);
+      toast._timer = setTimeout(() => {
+        toast.style.opacity = '0';
+      }, 3200);
+    }
+
+    function onWindowResize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    // Main Animation Loop
+    let lastFrameTime = performance.now();
+    function animate(now = performance.now()) {
+      requestAnimationFrame(animate);
+
+      const rawDt = Math.min((now - lastFrameTime) / 1000, 0.1);
+      lastFrameTime = now;
+      const dt = rawDt * simSpeed;
+      simTime += dt;
+
+      // Auto Day/Night Cycle every 18 seconds if active
+      if (autoCycle && simSpeed > 0) {
+        cycleTimer += dt;
+        if (cycleTimer >= 18) {
+          cycleTimer = 0;
+          setNightMode(!isNight);
+        }
+      }
+
+      // Smooth Camera Preset Transition
+      if (camTransition) {
+        camTransition.progress = Math.min(camTransition.progress + rawDt * 2.4, 1);
+        const ease = 1 - Math.pow(1 - camTransition.progress, 3);
+        camera.position.lerpVectors(camTransition.startPos, camTransition.endPos, ease);
+        controls.target.lerpVectors(camTransition.startTarget, camTransition.endTarget, ease);
+        if (camTransition.progress >= 1) camTransition = null;
+      }
+
+      // Animate Vehicles along Avenue
+      vehicles.forEach((v) => {
+        v.mesh.position.x += v.speed * dt;
+        if (v.speed > 0 && v.mesh.position.x > v.maxX) v.mesh.position.x = v.minX;
+        if (v.speed < 0 && v.mesh.position.x < v.minX) v.mesh.position.x = v.maxX;
+      });
+
+      // Animate Ping-Pong Ball & Basketball
+      if (pingPongBall) {
+        const t = simTime * 4.5;
+        pingPongBall.position.x = (6.2 - 6.8) + Math.sin(t) * 1.05;
+        pingPongBall.position.y = 1.15 + Math.abs(Math.cos(t)) * 0.35;
+      }
+      if (basketball) {
+        const bt = simTime * 3.8;
+        basketball.position.y = 0.55 + Math.abs(Math.sin(bt)) * 1.65;
+        basketball.position.z = -3.8 - Math.abs(Math.cos(bt * 0.5)) * 2.8;
+      }
+
+      // Animate Characters
+      agents.forEach((ag) => {
+        const t = simTime * 3.2 + ag.phase;
+        const { torso, head, leftLeg, rightLeg } = ag.mesh.userData;
+
+        if (ag.behavior === 'typing') {
+          torso.rotation.x = 0.14 + Math.sin(t * 2.5) * 0.04;
+          head.rotation.y = Math.sin(t * 0.9) * 0.18;
+        } else if (ag.behavior === 'sitting') {
+          torso.rotation.x = -0.08 + Math.sin(t) * 0.03;
+          head.rotation.y = Math.sin(t * 0.7) * 0.22;
+        } else if (ag.behavior === 'pingpong') {
+          ag.mesh.position.z = -5.5 + Math.sin(simTime * 2.8) * 0.55;
+          torso.rotation.z = Math.sin(simTime * 4.5) * 0.15;
+        } else if (ag.behavior === 'basketball') {
+          ag.mesh.position.y = 0.28 + Math.max(0, Math.sin(simTime * 3.8)) * 0.35;
+        } else if (ag.behavior === 'walk') {
+          ag.mesh.position.x += ag.speed * dt;
+          if (ag.mesh.position.x > ag.maxX) ag.speed = -Math.abs(ag.speed);
+          if (ag.mesh.position.x < ag.minX) ag.speed = Math.abs(ag.speed);
+          ag.mesh.rotation.y = ag.speed > 0 ? Math.PI / 2 : -Math.PI / 2;
+          leftLeg.rotation.x = Math.sin(t * 2.4) * 0.45;
+          rightLeg.rotation.x = -Math.sin(t * 2.4) * 0.45;
+        }
+      });
+
+      controls.update();
+      renderer.render(scene, camera);
+      updateFloatingBubbles();
+    }
+
+    // Start after window loads
+    window.onload = function () {
+      initScene();
+      animate();
+    };
+  </script>
+</body>
+</html>
