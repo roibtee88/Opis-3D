@@ -410,7 +410,7 @@
       const systemInstruction = `You are an expert YouTube Shorts scriptwriter for the channel "roy ask why", targeting a US audience. Write in punchy, natural American English. Focus on real, weird inventions and historical patents. Format clearly with: 1) Title idea, 2) 3-second Hook, 3) Full 45-second spoken narration script, and 4) Visual cues.`;
 
       try {
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
